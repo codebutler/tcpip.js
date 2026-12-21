@@ -48,7 +48,7 @@ export type NetworkStackOptions = {
 
 export class VirtualNetworkStack implements NetworkStack {
   #options: NetworkStackOptions;
-  #loopIntervalId?: ReturnType<typeof setInterval>;
+  #loop?: StackLoop;
   #disposedError?: Error;
   #disposePromise?: Promise<void>;
   #dnsClient: DnsClient;
@@ -214,10 +214,8 @@ export class VirtualNetworkStack implements NetworkStack {
     if (this.#disposedError) return;
     const error = new NetworkError('ENETDOWN', 'network stack disposed');
     this.#disposedError = error;
-    if (this.#loopIntervalId !== undefined) {
-      clearInterval(this.#loopIntervalId);
-      this.#loopIntervalId = undefined;
-    }
+    this.#loop?.stop();
+    this.#loop = undefined;
     for (const netInterface of this.#listInterfaces()) {
       this.#networkInterfaceBindings.detach(netInterface, true);
       this.routes.removeInterface(netInterface);
@@ -272,7 +270,12 @@ export class VirtualNetworkStack implements NetworkStack {
     });
 
     this.#assertActive();
-    const wasmInstance = instance as WasmInstance;
+    const raw = instance as WasmInstance;
+    const loop = new StackLoop(raw);
+    // Every call into the stack goes through the loop's exports, so the
+    // loop hears whatever a call queued (a looped-back packet) or armed (a
+    // TCP retransmission, an ARP request).
+    const wasmInstance = { exports: loop.exports } as WasmInstance;
 
     this.#loopbackBindings.register(wasmInstance.exports);
     this.#tunBindings.register(wasmInstance.exports);
@@ -286,7 +289,7 @@ export class VirtualNetworkStack implements NetworkStack {
 
     // Our WASM binary is a WASI reactor module (ie. a lib),
     // so we call `initialize()` instead of `start()`.
-    wasi.initialize(wasmInstance);
+    wasi.initialize(raw);
 
     // Readiness includes the default addresses and connected routes. Use the
     // registered bindings directly: the public interface API awaits ready.
@@ -298,13 +301,9 @@ export class VirtualNetworkStack implements NetworkStack {
       this.#assertActive();
     }
 
-    // Call lwIP's main loop regularly (required in NO_SYS mode)
-    // Used to process queued packets (eg. loopback) and expired timeouts
-    this.#loopIntervalId = setInterval(() => {
-      if (this.#disposedError) return;
-      wasmInstance.exports.process_queued_packets();
-      if (!this.#disposedError) wasmInstance.exports.process_timeouts();
-    }, 100);
+    // Run lwIP's main loop (required in NO_SYS mode) when it has work.
+    this.#loop = loop;
+    loop.start();
   }
 
   *#listInterfaces(): IterableIterator<NetworkInterface> {
@@ -419,3 +418,120 @@ export class VirtualNetworkStack implements NetworkStack {
     return this.ping.createSession(...args);
   }
 }
+
+/** The longest a timer may wait (setTimeout's own limit), ms. */
+const MAX_TIMER_MS = 0x7fffffff;
+
+/**
+ * lwIP's main loop for a NO_SYS build: processes queued packets (eg.
+ * loopback) and expired timeouts when they are due, not on a fixed tick.
+ *
+ * After each turn, and after any call into the stack, it asks the stack how
+ * long it may wait (`next_timeout_ms`) and sets one timer for that. A
+ * stack with nothing pending sets no timer at all, so an idle stack costs
+ * its host no wakeups.
+ */
+export class StackLoop {
+  readonly exports: WasmInstance['exports'];
+  #raw: WasmInstance['exports'];
+  #timer?: ReturnType<typeof setTimeout>;
+  /** When the pending timer fires (performance.now()), or Infinity. */
+  #due = Number.POSITIVE_INFINITY;
+  #checkQueued = false;
+  #running = false;
+  #started = false;
+  #stopped = false;
+
+  constructor(instance: WasmInstance) {
+    this.#raw = instance.exports;
+    const wrapped: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(instance.exports)) {
+      wrapped[name] =
+        typeof value === 'function' && !LOOP_EXPORTS.has(name)
+          ? (...args: unknown[]) => {
+              try {
+                return (value as (...args: unknown[]) => unknown)(...args);
+              } finally {
+                this.#changed();
+              }
+            }
+          : value;
+    }
+    this.exports = wrapped as WasmInstance['exports'];
+  }
+
+  /** Begins running turns when they are due. */
+  start() {
+    this.#started = true;
+    this.#reschedule();
+  }
+
+  /** Stops for good: no turn runs after this. */
+  stop() {
+    this.#stopped = true;
+    this.#clear();
+  }
+
+  /** Whether a turn is pending, and in how many ms (for tests). */
+  get pending(): number | null {
+    return this.#timer === undefined
+      ? null
+      : Math.max(0, this.#due - performance.now());
+  }
+
+  #clear() {
+    if (this.#timer !== undefined) clearTimeout(this.#timer);
+    this.#timer = undefined;
+    this.#due = Number.POSITIVE_INFINITY;
+  }
+
+  /** A call into the stack returned: look again once the caller is done. */
+  #changed() {
+    if (!this.#started || this.#running || this.#checkQueued || this.#stopped)
+      return;
+    this.#checkQueued = true;
+    queueMicrotask(() => {
+      this.#checkQueued = false;
+      this.#reschedule();
+    });
+  }
+
+  #reschedule() {
+    if (!this.#started || this.#stopped) return;
+    const next = this.#raw.next_timeout_ms();
+    if (next < 0) {
+      this.#clear();
+      return;
+    }
+    const ms = Math.min(next, MAX_TIMER_MS);
+    const due = performance.now() + ms;
+    // An earlier turn already pending runs first and asks again.
+    if (this.#timer !== undefined && this.#due <= due) return;
+    this.#clear();
+    this.#due = due;
+    this.#timer = setTimeout(this.#turn, ms);
+  }
+
+  #turn = () => {
+    this.#timer = undefined;
+    this.#due = Number.POSITIVE_INFINITY;
+    if (this.#stopped) return;
+    this.#running = true;
+    try {
+      this.#raw.process_queued_packets();
+      if (!this.#stopped) this.#raw.process_timeouts();
+    } finally {
+      this.#running = false;
+    }
+    this.#reschedule();
+  };
+}
+
+/** The loop's own exports, which it calls without looking again. */
+const LOOP_EXPORTS = new Set([
+  'process_queued_packets',
+  'process_timeouts',
+  'next_timeout_ms',
+  'malloc',
+  'free',
+]);

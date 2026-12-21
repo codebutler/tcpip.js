@@ -3,27 +3,25 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { LoopbackBindings } from './bindings/loopback-interface.js';
 import { NetworkInterfaceBindings } from './bindings/network-interface.js';
 import * as files from './fetch-file.js';
-import { createStack } from './stack.js';
+import { StackLoop, createStack } from './stack.js';
 
 const unhandled: unknown[] = [];
-const intervals: ReturnType<typeof setInterval>[] = [];
 const observeRejection = (error: unknown) => unhandled.push(error);
-let intervalCalls = 0;
+let loopStarts = 0;
 
 beforeEach(() => {
   unhandled.length = 0;
-  intervalCalls = 0;
+  loopStarts = 0;
   process.on('unhandledRejection', observeRejection);
-  const start = globalThis.setInterval;
-  vi.spyOn(globalThis, 'setInterval').mockImplementation((...args) => {
-    intervalCalls++;
-    const interval = start(...args);
-    intervals.push(interval);
-    return interval;
+  const start = StackLoop.prototype.start;
+  vi.spyOn(StackLoop.prototype, 'start').mockImplementation(function (
+    this: StackLoop
+  ) {
+    loopStarts++;
+    start.call(this);
   });
 });
 afterEach(() => {
-  for (const interval of intervals.splice(0)) clearInterval(interval);
   process.off('unhandledRejection', observeRejection);
   vi.restoreAllMocks();
 });
@@ -35,7 +33,7 @@ async function expectSingleFailure(
   await expect(operation).rejects.toBe(error);
   await setImmediate();
   expect(unhandled).toEqual([]);
-  expect(intervalCalls).toBe(0);
+  expect(loopStarts).toBe(0);
 }
 
 describe('stack initialization has one readiness promise', () => {
@@ -56,7 +54,7 @@ describe('stack initialization has one readiness promise', () => {
     );
     await setImmediate();
     expect(unhandled).toEqual([]);
-    expect(intervalCalls).toBe(0);
+    expect(loopStarts).toBe(0);
   });
 
   test('loopback creation rejection belongs to readiness', async () => {
@@ -106,14 +104,14 @@ describe('stack initialization has one readiness promise', () => {
     await began;
     await setImmediate();
     expect(ready).toBe(false);
-    expect(intervalCalls).toBe(0);
+    expect(loopStarts).toBe(0);
     release();
     const stack = await pending;
     const [loopback] = [...stack.interfaces];
     expect(loopback?.addresses).toEqual(['127.0.0.1/8', '::1/128']);
     expect(stack.routes.lookup('127.0.0.1')?.via).toBe(loopback);
     expect(stack.routes.lookup('::1')?.via).toBe(loopback);
-    expect(intervalCalls).toBe(1);
+    expect(loopStarts).toBe(1);
     expect(unhandled).toEqual([]);
   });
 
@@ -123,7 +121,7 @@ describe('stack initialization has one readiness promise', () => {
     expect([...stack.interfaces]).toEqual([]);
     expect(stack.routes.list()).toEqual([]);
     expect(create).not.toHaveBeenCalled();
-    expect(intervalCalls).toBe(1);
+    expect(loopStarts).toBe(1);
     expect(unhandled).toEqual([]);
   });
 });

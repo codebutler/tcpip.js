@@ -49,6 +49,7 @@ $(LWIP_STAMP):
 	git clone --depth 1 --branch $(LWIP_TAG) $(LWIP_REPO) $(LWIP_DIR)
 	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0001-lwip-STABLE-2_2_0-bridge-teardown.patch
 	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0005-lwip-forward-checksum-no-offload.patch
+	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0006-lwip-mld6-timer-on-demand.patch
 	touch $(LWIP_STAMP)
 	$(MAKE) $(MAKECMDGOALS)
 

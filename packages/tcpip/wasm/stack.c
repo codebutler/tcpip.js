@@ -19,6 +19,28 @@ void process_timeouts() {
   sys_check_timeouts();
 }
 
+// How long the host may wait before calling process_queued_packets() and
+// process_timeouts() again, in ms: 0 while an interface has looped-back
+// packets queued, the time to lwIP's next timeout otherwise, or -1 when no
+// timeout is pending. The host calls it after every call into the stack,
+// which may have queued packets or armed a timeout.
+EXPORT("next_timeout_ms")
+int next_timeout_ms() {
+#if LWIP_NETIF_LOOPBACK
+  struct netif *netif;
+  NETIF_FOREACH(netif) {
+    if (netif->loop_first != NULL) {
+      return 0;
+    }
+  }
+#endif
+  u32_t sleep = sys_timeouts_sleeptime();
+  if (sleep == SYS_TIMEOUTS_SLEEPTIME_INFINITE) {
+    return -1;
+  }
+  return sleep > 0x7fffffff ? 0x7fffffff : (int)sleep;
+}
+
 // Initialize the lwIP stack
 //
 // We compile as a WASI reactor module (ie. a lib) which has no main() function

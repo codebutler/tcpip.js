@@ -47,6 +47,7 @@
 #define LWIP_IPV6_NUM_ADDRESSES 8
 #define LWIP_IPV6_AUTOCONFIG 1
 #define LWIP_IPV6_MLD 1
+#define MLD6_TMR_ON_DEMAND 1     // MLD timer only while a report is pending (idle stacks sleep)
 #define LWIP_IPV6_FRAG 1
 #define LWIP_IPV6_REASS 1
 #define LWIP_ICMP6 1

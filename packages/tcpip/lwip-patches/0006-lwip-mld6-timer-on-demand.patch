@@ -1,0 +1,114 @@
+diff --git a/src/core/ipv6/mld6.c b/src/core/ipv6/mld6.c
+index ac4fb01..70c9767 100644
+--- a/src/core/ipv6/mld6.c
++++ b/src/core/ipv6/mld6.c
+@@ -66,6 +66,9 @@
+ #include "lwip/netif.h"
+ #include "lwip/memp.h"
+ #include "lwip/stats.h"
++#if MLD6_TMR_ON_DEMAND
++#include "lwip/timeouts.h"
++#endif
+ 
+ #include <string.h>
+ 
+@@ -85,6 +88,9 @@ static struct mld_group *mld6_new_group(struct netif *ifp, const ip6_addr_t *add
+ static err_t mld6_remove_group(struct netif *netif, struct mld_group *group);
+ static void mld6_delayed_report(struct mld_group *group, u16_t maxresp);
+ static void mld6_send(struct netif *netif, struct mld_group *group, u8_t type);
++#if MLD6_TMR_ON_DEMAND
++static void mld6_timer_needed(void);
++#endif
+ 
+ 
+ /**
+@@ -517,6 +523,42 @@ mld6_tmr(void)
+   }
+ }
+ 
++#if MLD6_TMR_ON_DEMAND
++/** Whether the on-demand MLD timer is armed. */
++static u8_t mld6_tmr_armed;
++
++/** The on-demand timer: one mld6_tmr() tick, armed again while any
++ * group's report is still delayed. */
++static void
++mld6_timeout(void *arg)
++{
++  struct netif *netif;
++  LWIP_UNUSED_ARG(arg);
++
++  mld6_tmr_armed = 0;
++  mld6_tmr();
++  NETIF_FOREACH(netif) {
++    struct mld_group *group;
++    for (group = netif_mld6_data(netif); group != NULL; group = group->next) {
++      if (group->timer > 0) {
++        mld6_timer_needed();
++        return;
++      }
++    }
++  }
++}
++
++/** Arms the on-demand timer unless it already runs. */
++static void
++mld6_timer_needed(void)
++{
++  if (!mld6_tmr_armed) {
++    mld6_tmr_armed = 1;
++    sys_timeout(MLD6_TMR_INTERVAL, mld6_timeout, NULL);
++  }
++}
++#endif /* MLD6_TMR_ON_DEMAND */
++
+ /**
+  * Schedule a delayed membership report for a group
+  *
+@@ -547,6 +589,9 @@ mld6_delayed_report(struct mld_group *group, u16_t maxresp_in)
+       ((group->timer == 0) || (maxresp < group->timer)))) {
+     group->timer = maxresp;
+     group->group_state = MLD6_GROUP_DELAYING_MEMBER;
++#if MLD6_TMR_ON_DEMAND
++    mld6_timer_needed();
++#endif
+   }
+ }
+ 
+diff --git a/src/core/timeouts.c b/src/core/timeouts.c
+index 91657eb..11427f4 100644
+--- a/src/core/timeouts.c
++++ b/src/core/timeouts.c
+@@ -106,9 +106,9 @@ const struct lwip_cyclic_timer lwip_cyclic_timers[] = {
+ #if LWIP_IPV6_REASS
+   {IP6_REASS_TMR_INTERVAL, HANDLER(ip6_reass_tmr)},
+ #endif /* LWIP_IPV6_REASS */
+-#if LWIP_IPV6_MLD
++#if LWIP_IPV6_MLD && !MLD6_TMR_ON_DEMAND
+   {MLD6_TMR_INTERVAL, HANDLER(mld6_tmr)},
+-#endif /* LWIP_IPV6_MLD */
++#endif /* LWIP_IPV6_MLD && !MLD6_TMR_ON_DEMAND */
+ #if LWIP_IPV6_DHCP6
+   {DHCP6_TIMER_MSECS, HANDLER(dhcp6_tmr)},
+ #endif /* LWIP_IPV6_DHCP6 */
+diff --git a/src/include/lwip/opt.h b/src/include/lwip/opt.h
+index c27dd03..2c1883c 100644
+--- a/src/include/lwip/opt.h
++++ b/src/include/lwip/opt.h
+@@ -2590,6 +2590,16 @@
+ #define LWIP_IPV6_MLD                   LWIP_IPV6
+ #endif
+ 
++/**
++ * MLD6_TMR_ON_DEMAND==1: run the MLD timer only while a membership report
++ * is pending, instead of every MLD6_TMR_INTERVAL ms for the stack's life.
++ * The timer has no work while no group's report is delayed, so an idle
++ * stack then wakes for it never.
++ */
++#if !defined MLD6_TMR_ON_DEMAND || defined __DOXYGEN__
++#define MLD6_TMR_ON_DEMAND              0
++#endif
++
+ /**
+  * MEMP_NUM_MLD6_GROUP: Max number of IPv6 multicast groups that can be joined.
+  * There must be enough groups so that each netif can join the solicited-node
