@@ -5,7 +5,7 @@ import { createDhcp } from '../../dhcp/src/index.js';
 import { NetworkInterfaceBindings } from './bindings/network-interface.js';
 import { TcpBindings } from './bindings/tcp.js';
 import * as files from './fetch-file.js';
-import { VirtualNetworkStack, createStack } from './stack.js';
+import { StackLoop, VirtualNetworkStack, createStack } from './stack.js';
 import type { NetworkStack } from './types.js';
 
 const stacks: NetworkStack[] = [];
@@ -41,20 +41,18 @@ afterEach(async () => {
   expect(unhandled).toEqual([]);
 });
 
-test('dispose clears its exact timer immediately and shares an idempotent completion', async () => {
-  const start = vi.spyOn(globalThis, 'setInterval');
-  const clear = vi.spyOn(globalThis, 'clearInterval');
+test('dispose stops its loop immediately and shares an idempotent completion', async () => {
+  const stop = vi.spyOn(StackLoop.prototype, 'stop');
   const value = await stack();
-  const timer = start.mock.results.find(
-    (result) => result.type === 'return'
-  )!.value;
   const pending = value.dispose();
-  expect(clear).toHaveBeenCalledWith(timer);
+  expect(stop).toHaveBeenCalledTimes(1);
+  const loop = stop.mock.contexts[0] as StackLoop;
+  expect(loop.pending).toBeNull();
   expect(value.dispose()).toBe(pending);
   await pending;
   expect([...value.interfaces]).toEqual([]);
   expect(value.routes.list()).toEqual([]);
-  expect(clear).toHaveBeenCalledTimes(1);
+  expect(stop).toHaveBeenCalledTimes(1);
 });
 
 test('new work and retained interface handles fail after disposal; a new stack still works', async () => {
@@ -239,7 +237,7 @@ test('dispose during WASM load prevents late registration/timer and observes rea
     await gate;
     return fetch(...args);
   });
-  const interval = vi.spyOn(globalThis, 'setInterval');
+  const start = vi.spyOn(StackLoop.prototype, 'start');
   const value = new VirtualNetworkStack();
   stacks.push(value);
   const ready = settled(value.ready);
@@ -253,7 +251,7 @@ test('dispose during WASM load prevents late registration/timer and observes rea
   release();
   await disposed;
   expect((await ready).error).toMatchObject(down);
-  expect(interval).not.toHaveBeenCalled();
+  expect(start).not.toHaveBeenCalled();
 });
 
 test('dispose during default address setup releases partially attached interfaces', async () => {

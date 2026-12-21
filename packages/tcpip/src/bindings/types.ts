@@ -30,6 +30,7 @@ export type SysExports = {
 export type StackExports = {
   process_queued_packets(): void;
   process_timeouts(): void;
+  next_timeout_ms(): number;
 };
 
 export type WasmExports = WasiExports &

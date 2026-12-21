@@ -23,7 +23,13 @@ runs:
 
     - name: Install playwright browsers if they don't exist
       shell: bash
-      run: npx playwright install --with-deps
+      # A browser download can stall without failing; bound each attempt and retry.
+      run: |
+        for attempt in 1 2 3; do
+          timeout 600 npx playwright install --with-deps && exit 0
+          echo "playwright install attempt $attempt failed or stalled; retrying"
+        done
+        exit 1
       if: steps.playwright-cache.outputs.cache-hit != 'true'
 
     - name: Install playwright dependencies if binaries exist
