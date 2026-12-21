@@ -26,7 +26,7 @@ runs:
       # A browser download can stall without failing; bound each attempt and retry.
       run: |
         for attempt in 1 2 3; do
-          DEBUG=pw:install timeout 600 npx playwright install --with-deps && exit 0
+          timeout 600 npx playwright install --with-deps && exit 0
           echo "playwright install attempt $attempt failed or stalled; retrying"
         done
         exit 1
