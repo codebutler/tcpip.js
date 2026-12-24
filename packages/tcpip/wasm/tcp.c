@@ -122,7 +122,12 @@ err_t recv_tcp_callback(void *arg, struct tcp_pcb *conn, struct pbuf *p, err_t e
     return ERR_OK;
   }
 
-  receive_tcp_chunk(handle_of(arg), p->payload, p->len);
+  // Segments that came too early are joined to the one that was missing
+  for (struct pbuf *part = p; part != NULL; part = part->next) {
+    if (part->len > 0) {
+      receive_tcp_chunk(handle_of(arg), part->payload, part->len);
+    }
+  }
   pbuf_free(p);
 
   return ERR_OK;

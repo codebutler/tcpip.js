@@ -8,6 +8,7 @@
 #include "handles.h"
 #include "ip_address.h"
 #include "macros.h"
+#include "packet.h"
 
 extern void receive_udp_datagram(handle_t socket,
                                  uint8_t remote_family, const uint8_t *remote_addr, uint16_t remote_port,
@@ -102,13 +103,20 @@ void recv_udp_callback(void *arg, struct udp_pcb *socket, struct pbuf *p, const 
   if (p == NULL) {
     return;
   }
+
+  struct pbuf *whole = whole_packet(p);
+  pbuf_free(p);
+  if (whole == NULL) {
+    return;
+  }
+
   local_addr = ip_addr_isany(&socket->local_ip) ? ip_current_dest_addr() : &socket->local_ip;
   receive_udp_datagram(handle_of(arg), tcpip_ip_addr_family(addr),
                        tcpip_ip_addr_bytes(addr), port,
                        tcpip_ip_addr_family(local_addr),
                        tcpip_ip_addr_bytes(local_addr), socket->local_port,
-                       p->payload, p->len);
-  pbuf_free(p);
+                       whole->payload, whole->len);
+  pbuf_free(whole);
 }
 
 EXPORT("open_udp_socket")

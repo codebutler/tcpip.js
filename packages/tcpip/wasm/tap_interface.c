@@ -3,6 +3,7 @@
 
 #include "lwip/netif.h"
 #include "macros.h"
+#include "packet.h"
 #include "netif/etharp.h"
 #include "netif/ethernet.h"
 #include "lwip/ethip6.h"
@@ -11,8 +12,14 @@ extern void register_tap_interface(struct netif *netif);
 extern void receive_frame(struct netif *netif, const uint8_t *frame, uint16_t length);
 
 err_t tap_interface_output(struct netif *netif, struct pbuf *p) {
-  receive_frame(netif, (uint8_t *)p->payload, p->tot_len);
-  return 0;
+  struct pbuf *whole = whole_packet(p);
+  if (whole == NULL) {
+    return ERR_MEM;
+  }
+
+  receive_frame(netif, whole->payload, whole->len);
+  pbuf_free(whole);
+  return ERR_OK;
 }
 
 static err_t tap_interface_init(struct netif *netif) {
