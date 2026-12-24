@@ -51,6 +51,7 @@ $(LWIP_STAMP):
 	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0005-lwip-forward-checksum-no-offload.patch
 	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0006-lwip-mld6-timer-on-demand.patch
 	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0007-lwip-bridge-answers-leave-by-any-port.patch
+	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0008-lwip-tcp-gives-up-without-a-route.patch
 	touch $(LWIP_STAMP)
 	$(MAKE) $(MAKECMDGOALS)
 
