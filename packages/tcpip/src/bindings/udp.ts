@@ -169,8 +169,8 @@ export class UdpBindings extends Bindings<UdpImports, UdpExports> {
         this.assertActive();
         const host = await this.#resolveHost(datagram.host);
         this.assertActive();
-        // It may have been closed while the name was looked up
-        if (!this.#udpSockets.has(handle)) {
+        // It may be closed by now, and another socket have its handle
+        if (this.#udpSockets.get(handle) !== udpSocket) {
           throw new Error('udp socket closed');
         }
         const address = formatAddress(host.family, host.bytes);
@@ -266,10 +266,12 @@ export class VirtualUdpSocket implements UdpSocket, AsyncIterable<UdpDatagram> {
       start: (controller) => {
         this.#writableController = controller;
       },
-      write: async (datagram) => {
-        await udpSocketHooks.getOuter(this).send(datagram);
-      },
+      write: (datagram) => this.send(datagram),
     });
+  }
+
+  async send(datagram: UdpDatagram) {
+    await udpSocketHooks.getOuter(this).send(datagram);
   }
 
   async close() {

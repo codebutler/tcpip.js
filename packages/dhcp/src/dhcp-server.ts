@@ -1,4 +1,4 @@
-import { fromReadable } from '@tcpip/transport';
+import { datagramSender, fromReadable } from '@tcpip/transport';
 import type {
   Datagram,
   DatagramSocket,
@@ -88,22 +88,22 @@ export class DhcpServer {
   }
 
   async #processDhcpMessages(socket: DatagramSocket) {
-    const writer = socket.writable.getWriter();
+    const send = datagramSender(socket);
 
     for await (const datagram of fromReadable(socket.readable)) {
       // Process each message without blocking
-      this.#processDhcpMessage(datagram, writer);
+      this.#processDhcpMessage(datagram, send);
     }
   }
 
   async #processDhcpMessage(
     datagram: Datagram,
-    writer: WritableStreamDefaultWriter<Datagram>
+    send: (datagram: Datagram) => Promise<void>
   ) {
     try {
       const reply = this.#handleDhcpMessage(datagram.data);
       if (reply) {
-        await writer.write(reply);
+        await send(reply);
       }
     } catch (err) {
       console.error('error processing dhcp message:', err);

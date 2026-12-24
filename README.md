@@ -682,6 +682,7 @@ type UdpDatagram = {
 interface UdpSocket {
   readable: ReadableStream<UdpDatagram>;
   writable: WritableStream<UdpDatagram>;
+  send(datagram: UdpDatagram): Promise<void>;
   close(): Promise<void>;
   [Symbol.asyncIterator](): AsyncIterator<UdpDatagram>;
 }
@@ -710,7 +711,19 @@ const reader = udpSocket.readable.getReader();
 const { value, done } = await reader.read();
 ```
 
-To send datagrams, you would typically acquire a writer from the `writable` stream:
+To send a datagram, call `send()`:
+
+```ts
+await udpSocket.send({
+  host: '10.0.0.2',
+  port: 1234,
+  data: new TextEncoder().encode('Hello, world!'),
+});
+```
+
+It rejects if the datagram cannot be sent, for example because it is too large (`EMSGSIZE`) or there is no route to its host (`ENETUNREACH`). The socket stays usable, so you can send the next one.
+
+You can also send datagrams through the `writable` stream, for example to pipe them from another stream. Note that a web stream takes nothing more once a write has failed: after one datagram that cannot be sent, `writable` is of no more use, and only `send()` still works.
 
 ```ts
 const writer = udpSocket.writable.getWriter();

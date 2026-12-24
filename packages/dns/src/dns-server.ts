@@ -1,4 +1,4 @@
-import { fromReadable } from '@tcpip/transport';
+import { datagramSender, fromReadable } from '@tcpip/transport';
 import type {
   Datagram,
   DatagramSocket,
@@ -51,17 +51,17 @@ export class DnsServer {
   }
 
   async #processDnsMessages(socket: DatagramSocket) {
-    const writer = socket.writable.getWriter();
+    const send = datagramSender(socket);
 
     for await (const datagram of fromReadable(socket.readable)) {
       // Process each message without blocking
-      this.#processDnsMessage(datagram, writer);
+      this.#processDnsMessage(datagram, send);
     }
   }
 
   async #processDnsMessage(
     datagram: Datagram,
-    writer: WritableStreamDefaultWriter<Datagram>
+    send: (datagram: Datagram) => Promise<void>
   ) {
     try {
       const { host, port } = datagram;
@@ -71,7 +71,7 @@ export class DnsServer {
         this.#options.request
       );
       const data = serializeDnsMessage(responseMessage);
-      await writer.write({ host, port, data });
+      await send({ host, port, data });
     } catch (err) {
       console.error('error handling dns query:', err);
     }
