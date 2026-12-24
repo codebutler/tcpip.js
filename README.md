@@ -498,9 +498,19 @@ const connection = await stack.tcp.connect({
 });
 ```
 
+An attempt nobody answers ends after about 18 seconds. Pass a `signal` to end it earlier; the stack then keeps nothing of it. A name is looked up first, and the signal is heard after that:
+
+```ts
+const connection = await stack.tcp.connect({
+  host: '192.168.1.2',
+  port: 80,
+  signal: AbortSignal.timeout(5_000),
+});
+```
+
 The chosen interface must have a route to the destination. A missing route rejects with `ENETUNREACH`; an interface from another stack is rejected.
 
-A connection that is not made rejects with a `NetworkError`: its `code` is `ECONNREFUSED` when the other end refused it, and `ETIMEDOUT` when nobody answered. One that breaks later ends both its streams: its `code` is `ECONNRESET` when the other end reset it, and `ECONNABORTED` when the stack gave it up. What was received before that can still be read first.
+A connection that is not made rejects with a `NetworkError`: its `code` is `ECONNREFUSED` when the other end refused it, and `ETIMEDOUT` when nobody answered. `ENOBUFS` says that the stack has no room for another connection: it holds 256. One that breaks later ends both its streams: its `code` is `ECONNRESET` when the other end reset it, and `ECONNABORTED` when the stack gave it up. What was received before that can still be read first.
 
 ### `stack.tcp.listen()`
 

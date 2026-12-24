@@ -4,9 +4,11 @@
 #include <stdint.h>
 
 // What the host calls a connection, a listener or a socket by. Handles count
-// up and are not given out again while their owner lives; 0 is none. One that
-// outlives its owner leads nowhere, whatever lwIP put in the owner's place.
-typedef uint32_t handle_t;
+// up from 1 and are not given out again while their owner lives. One that
+// outlives its owner leads nowhere, whatever lwIP put in the owner's place. In
+// a handle's place, 0 is none and less than 0 one of lwIP's errors.
+typedef int32_t handle_t;
+#define HANDLE_MAX INT32_MAX
 
 // lwIP keeps one pointer-sized argument per PCB for its owner's use.
 static inline void *handle_arg(handle_t handle) {

@@ -27,6 +27,8 @@ export type TcpListenerOptions = StreamListenOptions;
 export type TcpConnectionOptions = StreamConnectOptions & {
   /** Bind the outbound connection to an interface owned by this stack. */
   interface?: NetworkInterface;
+  /** Gives the attempt up, and what the stack holds for it. */
+  signal?: AbortSignal;
 };
 
 export type IpEndpoint = {

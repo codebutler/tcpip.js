@@ -2,6 +2,7 @@ export type NetworkErrorCode =
   | 'ENETUNREACH'
   | 'EMSGSIZE'
   | 'ENETDOWN'
+  | 'ENOBUFS'
   | 'ECONNREFUSED'
   | 'ECONNRESET'
   | 'ECONNABORTED'

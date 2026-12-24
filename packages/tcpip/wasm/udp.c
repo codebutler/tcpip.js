@@ -22,7 +22,7 @@ void recv_udp_callback(void *arg, struct udp_pcb *socket, struct pbuf *p, const 
 static struct udp_pcb *find_socket(handle_t handle) {
   struct udp_pcb *pcb;
 
-  if (handle == 0) {
+  if (handle <= 0) {
     return NULL;
   }
 
@@ -39,8 +39,8 @@ static handle_t next_handle(void) {
   static handle_t last = 0;
 
   do {
-    last++;
-  } while (last == 0 || find_socket(last) != NULL);
+    last = last == HANDLE_MAX ? 1 : last + 1;
+  } while (find_socket(last) != NULL);
 
   return last;
 }
