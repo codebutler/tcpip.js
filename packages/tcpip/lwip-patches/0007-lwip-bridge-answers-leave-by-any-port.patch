@@ -1,0 +1,15 @@
+diff --git a/src/netif/bridgeif.c b/src/netif/bridgeif.c
+--- a/src/netif/bridgeif.c
++++ b/src/netif/bridgeif.c
+@@ -302,6 +302,11 @@
+   struct eth_addr *dst = (struct eth_addr *)(p->payload);
+ 
+   bridgeif_portmask_t dstports = bridgeif_find_dst_ports(br, dst);
++  /* tcpip.js fix: this frame comes from the stack, not from a port. A pbuf that
++     was received and turned round (icmp_input() answers an echo request in the
++     same one) still names the port it came in by, and
++     bridgeif_send_to_port() would not send the answer back there. */
++  p->if_idx = NETIF_NO_INDEX;
+   err = bridgeif_send_to_ports(br, p, dstports);
+ 
+   MIB2_STATS_NETIF_ADD(netif, ifoutoctets, p->tot_len);
