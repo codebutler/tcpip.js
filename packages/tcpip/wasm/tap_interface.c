@@ -81,16 +81,16 @@ void remove_tap_interface(struct netif *netif) {
 
 EXPORT("send_tap_interface")
 err_t send_tap_interface(struct netif *netif, const uint8_t *frame, uint16_t length) {
-  // Allocate a pbuf with PBUF_REF, pointing to frame buffer data
-  struct pbuf *p = pbuf_alloc(PBUF_RAW, length, PBUF_REF);
+  // A copy: lwIP may keep it (a segment that came too early, a fragment), and
+  // the caller's frame is gone after this call
+  struct pbuf *p = pbuf_alloc(PBUF_RAW, length, PBUF_RAM);
 
   if (p == NULL) {
     return ERR_MEM;
   }
 
-  p->payload = (void *)frame;
-
-  err_t err = netif->input(p, netif);
+  err_t err = pbuf_take(p, frame, length);
+  if (err == ERR_OK) err = netif->input(p, netif);
 
   // Pass the pbuf to lwIP for processing
   if (err != ERR_OK) {

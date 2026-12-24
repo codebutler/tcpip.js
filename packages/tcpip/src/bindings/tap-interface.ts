@@ -71,7 +71,7 @@ export class TapBindings extends Bindings<TapImports, TapExports> {
       tapInterfaceHooks.setOuter(tapInterface, {
         handle,
         sendFrame: (frame) => {
-          const framePtr = this.copyToMemory(frame);
+          using framePtr = this.copyToMemory(frame);
           const result = this.exports.send_tap_interface(
             handle,
             framePtr,
