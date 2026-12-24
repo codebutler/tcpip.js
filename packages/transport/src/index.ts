@@ -54,6 +54,11 @@ export type DatagramSocketOptions = {
 };
 
 export type DatagramSocket = DuplexStream<Datagram> & {
+  /**
+   * Sends one datagram. One that cannot be sent rejects this call only, while
+   * `writable` takes nothing more after an error, like any stream.
+   */
+  send?(datagram: Datagram): Promise<void>;
   close(): Promise<void>;
 };
 
@@ -63,6 +68,18 @@ export type DatagramTransport = {
    */
   open(options?: DatagramSocketOptions): Promise<DatagramSocket>;
 };
+
+/**
+ * How to send datagrams through a socket: with its own `send()`, or through its
+ * writable stream if it has none.
+ */
+export function datagramSender(
+  socket: DatagramSocket
+): (datagram: Datagram) => Promise<void> {
+  if (socket.send) return (datagram) => socket.send!(datagram);
+  const writer = socket.writable.getWriter();
+  return (datagram) => writer.write(datagram);
+}
 
 /**
  * Converts a `ReadableStream` into an `AsyncIterableIterator`.

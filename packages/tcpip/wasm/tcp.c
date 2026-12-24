@@ -93,7 +93,8 @@ uint32_t send_tcp_chunk(handle_t handle, const uint8_t *chunk, uint32_t length) 
   }
 
   // Send them at once. Should that fail (no route or memory at this moment),
-  // they are taken all the same: they stay queued, and lwIP's timer sends them.
+  // they are taken all the same: they stay queued, and lwIP's timer tries again,
+  // as often as when the other end does not answer.
   tcp_output(conn);
 
   return bytes_to_send;

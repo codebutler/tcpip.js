@@ -1,0 +1,44 @@
+diff --git a/src/core/tcp_out.c b/src/core/tcp_out.c
+--- a/src/core/tcp_out.c
++++ b/src/core/tcp_out.c
+@@ -1228,6 +1228,24 @@
+   opts[0] = PP_HTONL(0x01030300 | TCP_RCV_SCALE);
+ }
+ #endif
++
++/* tcpip.js fix: nothing can be sent, for want of a route. With nothing in
++   flight no timer runs that counts attempts, and the pcb would stay for good if
++   the route never comes back. So the retransmission timer is started, as
++   tcp_output_segment() does it before a segment fails to go out: tcp_slowtmr()
++   then tries again, and gives up after TCP_MAXRTX times. */
++static void
++tcp_output_no_route(struct tcp_pcb *pcb)
++{
++  if (pcb->unacked == NULL) {
++    /* A window too small is not what stops it now. While this timer runs, the
++       other one does not. */
++    pcb->persist_backoff = 0;
++    if (pcb->rtime < 0) {
++      pcb->rtime = 0;
++    }
++  }
++}
+ 
+ /**
+  * @ingroup tcp_raw
+@@ -1293,6 +1311,7 @@
+ 
+   netif = tcp_route(pcb, &pcb->local_ip, &pcb->remote_ip);
+   if (netif == NULL) {
++    tcp_output_no_route(pcb);
+     return ERR_RTE;
+   }
+ 
+@@ -1300,6 +1319,7 @@
+   if (ip_addr_isany(&pcb->local_ip)) {
+     const ip_addr_t *local_ip = ip_netif_get_local_ip(netif, &pcb->remote_ip);
+     if (local_ip == NULL) {
++      tcp_output_no_route(pcb);
+       return ERR_RTE;
+     }
+     ip_addr_copy(pcb->local_ip, *local_ip);

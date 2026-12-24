@@ -18,6 +18,12 @@ export type UdpSocketOptions = DatagramSocketOptions;
 
 export type UdpSocket = DuplexStream<UdpDatagram> & {
   readonly local: IpEndpoint;
+  /**
+   * Sends one datagram. One that cannot be sent (too large: `EMSGSIZE`, no way
+   * to its host: `ENETUNREACH`) rejects this call only, while `writable` takes
+   * nothing more after an error, like any stream.
+   */
+  send(datagram: UdpDatagram): Promise<void>;
   close(): Promise<void>;
   [Symbol.asyncIterator](): AsyncIterator<UdpDatagram>;
 };
