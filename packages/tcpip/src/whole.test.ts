@@ -260,12 +260,17 @@ test('a ping in fragments is answered whole through a router', async () => {
 test('the largest datagram arrives whole, and a larger one is refused', async () => {
   const stack = await newStack();
   const receiver = await stack.udp.open({ port: 5001 });
-  const sender = await stack.udp.open({ port: 5002 });
-  const writer = sender.writable.getWriter();
-  const send = (length: number) =>
-    writer.write({ host: '127.0.0.1', port: 5001, data: pattern(length) });
+  // From a socket of its own each: one that refused a datagram takes no more
+  const send = async (length: number) => {
+    const sender = await stack.udp.open({});
+    await sender.writable
+      .getWriter()
+      .write({ host: '127.0.0.1', port: 5001, data: pattern(length) });
+  };
   await send(65_507);
   const { value } = await receiver.readable.getReader().read();
   expect(value?.data).toEqual(pattern(65_507));
   await expect(send(65_508)).rejects.toMatchObject({ code: 'EMSGSIZE' });
+  // The length of this one does not even fit into 16 bits
+  await expect(send(70_000)).rejects.toMatchObject({ code: 'EMSGSIZE' });
 });

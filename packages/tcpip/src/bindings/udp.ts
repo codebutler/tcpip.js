@@ -16,6 +16,9 @@ import type { Handle, Pointer } from './types.js';
 
 type UdpSocketHandle = Handle;
 
+/** What an IPv4 packet can hold: 65,535 less its own header and UDP's. */
+const MAX_UDP_DATA = 65_507;
+
 type UdpSocketOuterHooks = {
   send(datagram: UdpDatagram): Promise<void>;
   close(): Promise<void>;
@@ -175,6 +178,12 @@ export class UdpBindings extends Bindings<UdpImports, UdpExports> {
         const isLimitedBroadcast = address === '255.255.255.255';
         if (!route && !isLimitedBroadcast) {
           throw new NetworkError('ENETUNREACH', `no route to ${address}`);
+        }
+        if (datagram.data.length > MAX_UDP_DATA) {
+          throw new NetworkError(
+            'EMSGSIZE',
+            `UDP datagram exceeds ${MAX_UDP_DATA} bytes`
+          );
         }
         if (
           host.family === 6 &&
