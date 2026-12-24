@@ -12,12 +12,12 @@ import type {
   TcpListener,
   TcpListenerOptions,
 } from '../types.js';
-import { EventMap, Hooks, nextMicrotask } from '../util.js';
+import { Hooks, nextMicrotask } from '../util.js';
 import { Bindings } from './base.js';
-import type { Pointer } from './types.js';
+import type { Handle, Pointer } from './types.js';
 
-type TcpListenerHandle = Pointer;
-type TcpConnectionHandle = Pointer;
+type TcpListenerHandle = Handle;
+type TcpConnectionHandle = Handle;
 
 // biome-ignore lint/complexity/noBannedTypes: intentionally empty hook type
 type TcpListenerOuterHooks = {};
@@ -36,6 +36,8 @@ type TcpConnectionOuterHooks = {
 
 type TcpConnectionInnerHooks = {
   dispose(error: Error): void;
+  /** Ends the connection; what it received before is still read first. */
+  fail(error: Error): void;
   receive(data: Uint8Array): Promise<void>;
   close(): Promise<void>;
 };
@@ -64,6 +66,10 @@ export type TcpImports = {
   ): Promise<void>;
   connected_tcp_connection(handle: TcpConnectionHandle): Promise<void>;
   closed_tcp_connection(handle: TcpConnectionHandle): Promise<void>;
+  failed_tcp_connection(
+    handle: TcpConnectionHandle,
+    error: number
+  ): Promise<void>;
   receive_tcp_chunk(
     handle: TcpConnectionHandle,
     chunkPtr: number,
@@ -103,10 +109,18 @@ export type TcpExports = {
 type AckWaiter = { resolve(length: number): void; reject(error: Error): void };
 type AckWaiters = Map<TcpConnectionHandle, Set<AckWaiter>>;
 
+type Connecting = {
+  address: string;
+  resolve(connection: TcpConnection): void;
+  reject(error: Error): void;
+};
+
 export class TcpBindings extends Bindings<TcpImports, TcpExports> {
   #tcpListeners = new Map<TcpListenerHandle, TcpListener>();
   #tcpConnections = new Map<TcpConnectionHandle, TcpConnection>();
-  #tcpConnectEvents = new EventMap<TcpConnectionHandle, TcpConnection>();
+  /** Those with nothing more to send, until the other end is done too. */
+  #tcpWriteClosed = new Set<TcpConnectionHandle>();
+  #tcpConnecting = new Map<TcpConnectionHandle, Connecting>();
   #tcpAcks: AckWaiters = new Map();
   #tcpCloseAcks: AckWaiters = new Map();
   #dnsClient: DnsClient;
@@ -135,7 +149,10 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
 
   override dispose(error?: Error) {
     super.dispose(error);
-    this.#tcpConnectEvents.rejectAll(this.disposedError!);
+    for (const connecting of this.#tcpConnecting.values()) {
+      connecting.reject(this.disposedError!);
+    }
+    this.#tcpConnecting.clear();
     for (const map of [this.#tcpAcks, this.#tcpCloseAcks]) {
       for (const waiters of map.values()) {
         for (const waiter of waiters) waiter.reject(this.disposedError!);
@@ -152,8 +169,10 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
     this.#tcpConnections.clear();
   }
 
+  /** Waits until the other end has acknowledged more, or rejects once the
+   *  connection is gone. */
   #waitForAck(map: AckWaiters, handle: TcpConnectionHandle) {
-    this.assertActive();
+    this.#assertConnected(handle);
     return new Promise<number>((resolve, reject) => {
       const waiters = map.get(handle) ?? new Set();
       waiters.add({ resolve, reject });
@@ -161,11 +180,30 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
     });
   }
 
+  #assertConnected(handle: TcpConnectionHandle) {
+    this.assertActive();
+    if (!this.#tcpConnections.has(handle)) {
+      throw new Error('tcp connection closed');
+    }
+  }
+
+  /** The stack has no more to say to or hear from this connection. */
+  #forgetConnection(handle: TcpConnectionHandle, error: Error) {
+    this.#tcpConnections.delete(handle);
+    this.#tcpWriteClosed.delete(handle);
+    for (const map of [this.#tcpAcks, this.#tcpCloseAcks]) {
+      const waiters = map.get(handle);
+      map.delete(handle);
+      for (const waiter of waiters ?? []) waiter.reject(error);
+    }
+  }
+
   async #closeConnection(handle: TcpConnectionHandle) {
-    while (true) {
+    while (this.#tcpConnections.has(handle)) {
       const result = this.exports.close_tcp_connection(handle);
 
-      if (result === LwipError.ERR_OK) {
+      if (result === LwipError.ERR_OK || result === LwipError.ERR_CLSD) {
+        this.#forgetConnection(handle, new Error('tcp connection closed'));
         return;
       }
 
@@ -173,15 +211,22 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
         throw new Error(`failed to close tcp connection: ${result}`);
       }
 
-      await this.#waitForAck(this.#tcpCloseAcks, handle);
+      try {
+        await this.#waitForAck(this.#tcpCloseAcks, handle);
+      } catch {
+        // Gone meanwhile, and so closed, unless the whole stack is
+        this.assertActive();
+      }
     }
   }
 
   async #closeConnectionWrite(handle: TcpConnectionHandle) {
     while (true) {
+      this.#assertConnected(handle);
       const result = this.exports.shutdown_tcp_connection_write(handle);
 
       if (result === LwipError.ERR_OK) {
+        this.#tcpWriteClosed.add(handle);
         return;
       }
 
@@ -191,6 +236,50 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
 
       await this.#waitForAck(this.#tcpCloseAcks, handle);
     }
+  }
+
+  async #send(handle: TcpConnectionHandle, data: Uint8Array) {
+    this.#assertConnected(handle);
+    using pointer = this.copyToMemory(data);
+    const dataPtr = Number(pointer);
+
+    let bytesQueued = this.exports.send_tcp_chunk(handle, dataPtr, data.length);
+
+    // If the entire data was not queued, send the remaining
+    // chunks as space becomes available
+    while (bytesQueued < data.length) {
+      await this.#waitForAck(this.#tcpAcks, handle);
+      const bytesRemaining = data.length - bytesQueued;
+
+      bytesQueued += this.exports.send_tcp_chunk(
+        handle,
+        dataPtr + bytesQueued,
+        bytesRemaining
+      );
+    }
+  }
+
+  /** The connection the stack now has under this handle. */
+  #createConnection(handle: TcpConnectionHandle) {
+    const connection = new VirtualTcpConnection(
+      this.#getEndpoint(handle, 'local'),
+      this.#getEndpoint(handle, 'remote')
+    );
+
+    tcpConnectionHooks.setOuter(connection, {
+      send: (data) => this.#send(handle, data),
+      updateReceiveBuffer: (length) => {
+        if (this.#tcpConnections.has(handle)) {
+          this.exports.update_tcp_receive_buffer(handle, length);
+        }
+      },
+      close: () => this.#closeConnection(handle),
+      closeWrite: () => this.#closeConnectionWrite(handle),
+    });
+
+    this.#tcpConnections.set(handle, connection);
+
+    return connection;
   }
 
   imports = {
@@ -205,47 +294,7 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
         return;
       }
 
-      const connection = new VirtualTcpConnection(
-        this.#getEndpoint(connectionHandle, 'local'),
-        this.#getEndpoint(connectionHandle, 'remote')
-      );
-
-      tcpConnectionHooks.setOuter(connection, {
-        send: async (data) => {
-          using pointer = this.copyToMemory(data);
-          const dataPtr = Number(pointer);
-
-          let bytesQueued = this.exports.send_tcp_chunk(
-            connectionHandle,
-            dataPtr,
-            data.length
-          );
-
-          // If the entire data was not queued, send the remaining
-          // chunks as space becomes available
-          while (bytesQueued < data.length) {
-            await this.#waitForAck(this.#tcpAcks, connectionHandle);
-            const bytesRemaining = data.length - bytesQueued;
-
-            bytesQueued += this.exports.send_tcp_chunk(
-              connectionHandle,
-              dataPtr + bytesQueued,
-              bytesRemaining
-            );
-          }
-        },
-        updateReceiveBuffer: (length: number) => {
-          this.exports.update_tcp_receive_buffer(connectionHandle, length);
-        },
-        close: async () => {
-          await this.#closeConnection(connectionHandle);
-        },
-        closeWrite: async () => {
-          await this.#closeConnectionWrite(connectionHandle);
-        },
-      });
-
-      this.#tcpConnections.set(connectionHandle, connection);
+      const connection = this.#createConnection(connectionHandle);
 
       // Wait for synchronous lwIP operations to complete to prevent reentrancy issues.
       // The handle is registered first so early peer data is not dropped.
@@ -259,64 +308,49 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
       tcpListenerHooks.getInner(listener).accept(connection);
     },
     connected_tcp_connection: async (handle: TcpConnectionHandle) => {
-      const connection = new VirtualTcpConnection(
-        this.#getEndpoint(handle, 'local'),
-        this.#getEndpoint(handle, 'remote')
-      );
-
-      tcpConnectionHooks.setOuter(connection, {
-        send: async (data) => {
-          using pointer = this.copyToMemory(data);
-          const dataPtr = Number(pointer);
-
-          let bytesQueued = this.exports.send_tcp_chunk(
-            handle,
-            dataPtr,
-            data.length
-          );
-
-          // If the entire data was not queued, send the remaining
-          // chunks as space becomes available
-          while (bytesQueued < data.length) {
-            await this.#waitForAck(this.#tcpAcks, handle);
-            const bytesRemaining = data.length - bytesQueued;
-
-            bytesQueued += this.exports.send_tcp_chunk(
-              handle,
-              dataPtr + bytesQueued,
-              bytesRemaining
-            );
-          }
-        },
-        updateReceiveBuffer: (length: number) => {
-          this.exports.update_tcp_receive_buffer(handle, length);
-        },
-        close: async () => {
-          await this.#closeConnection(handle);
-        },
-        closeWrite: async () => {
-          await this.#closeConnectionWrite(handle);
-        },
-      });
-
-      this.#tcpConnections.set(handle, connection);
+      const connection = this.#createConnection(handle);
+      const connecting = this.#tcpConnecting.get(handle);
+      this.#tcpConnecting.delete(handle);
 
       // Wait for synchronous lwIP operations to complete to prevent reentrancy issues.
       // The handle is registered first so early peer data is not dropped.
       await nextMicrotask();
-      if (this.disposedError) return;
 
-      this.#tcpConnectEvents.set(handle, connection);
+      if (this.disposedError) connecting?.reject(this.disposedError);
+      else connecting?.resolve(connection);
     },
     closed_tcp_connection: async (handle: TcpConnectionHandle) => {
       const connection = this.#tcpConnections.get(handle);
 
-      if (!connection) {
-        console.error('received close on unknown tcp connection');
-        return;
+      // Closed here before the other end was done
+      if (!connection) return;
+      if (this.#tcpWriteClosed.has(handle)) {
+        this.#forgetConnection(handle, new Error('tcp connection closed'));
       }
 
       await tcpConnectionHooks.getInner(connection).close();
+    },
+    failed_tcp_connection: async (
+      handle: TcpConnectionHandle,
+      error: number
+    ) => {
+      const connecting = this.#tcpConnecting.get(handle);
+      if (connecting) {
+        this.#tcpConnecting.delete(handle);
+        connecting.reject(connectError(error, connecting.address));
+        return;
+      }
+
+      const connection = this.#tcpConnections.get(handle);
+      if (!connection) return;
+      const reason = connectionError(error);
+      this.#forgetConnection(handle, reason);
+
+      // After what was received before it, in the same turn
+      await nextMicrotask();
+      // Both ends were done: nothing failed
+      if (error === LwipError.ERR_CLSD) return;
+      tcpConnectionHooks.getInner(connection).fail(reason);
     },
     receive_tcp_chunk: async (
       handle: TcpConnectionHandle,
@@ -326,15 +360,12 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
       const chunk = this.copyFromMemory(chunkPtr, length);
       const connection = this.#tcpConnections.get(handle);
 
-      if (!connection) {
-        console.error('received chunk on unknown tcp connection');
-        return;
-      }
+      // Closed here before the other end was done
+      if (!connection) return;
 
       // Wait for synchronous lwIP operations to complete to prevent reentrancy issues
       await nextMicrotask();
-      if (this.disposedError || this.#tcpConnections.get(handle) !== connection)
-        return;
+      if (this.disposedError) return;
 
       tcpConnectionHooks.getInner(connection).receive(new Uint8Array(chunk));
     },
@@ -359,7 +390,7 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
       options.port
     );
 
-    if (Number(handle) === 0) throw new Error('failed to create tcp listener');
+    if (handle === 0) throw new Error('failed to create tcp listener');
 
     const tcpListener = new VirtualTcpListener();
 
@@ -391,18 +422,13 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
       netif
     );
 
-    if (Number(handle) === 0) {
+    if (handle === 0) {
       throw new NetworkError('ENETUNREACH', `no route to ${address}`);
     }
 
-    const tcpConnection = await this.#tcpConnectEvents.wait(handle);
-    this.assertActive();
-
-    if (!tcpConnection) {
-      throw new Error('tcp failed to connect');
-    }
-
-    return tcpConnection;
+    return new Promise<TcpConnection>((resolve, reject) => {
+      this.#tcpConnecting.set(handle, { address, resolve, reject });
+    });
   }
 
   #getEndpoint(
@@ -428,6 +454,24 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
       ),
       port,
     };
+  }
+}
+
+function connectError(error: number, address: string) {
+  switch (error) {
+    case LwipError.ERR_RST:
+      return new NetworkError('ECONNREFUSED', `${address} refused to connect`);
+    default:
+      return new NetworkError('ETIMEDOUT', `${address} did not answer`);
+  }
+}
+
+function connectionError(error: number) {
+  switch (error) {
+    case LwipError.ERR_RST:
+      return new NetworkError('ECONNRESET', 'tcp connection reset by peer');
+    default:
+      return new NetworkError('ECONNABORTED', 'tcp connection aborted');
   }
 }
 
@@ -477,6 +521,7 @@ export class VirtualTcpConnection
   #readableController?: ReadableStreamDefaultController<Uint8Array>;
   #writableController?: WritableStreamDefaultController;
   #remoteClosed = false;
+  #failure?: Error;
   #readableClosed = false;
   #disposed = false;
 
@@ -495,6 +540,12 @@ export class VirtualTcpConnection
         this.#receiveBuffer = [];
         this.#errorReadable(error);
         this.#writableController?.error(error);
+      },
+      fail: (error) => {
+        if (this.#disposed) return;
+        this.#failure = error;
+        this.#writableController?.error(error);
+        this.#enqueueBuffer();
       },
       receive: async (data: Uint8Array) => {
         if (this.#disposed) return;
@@ -573,6 +624,15 @@ export class VirtualTcpConnection
     if (this.#remoteClosed && this.#receiveBuffer.length === 0) {
       this.#closeReadable();
       this.#writableController?.error(new Error('tcp connection closed'));
+      return;
+    }
+
+    if (this.#failure && this.#receiveBuffer.length === 0) {
+      // An error would discard what the stream still holds for its reader. The
+      // stream asks again once that has been read.
+      if (this.#readableController?.desiredSize === READABLE_HIGH_WATER_MARK) {
+        this.#errorReadable(this.#failure);
+      }
       return;
     }
 

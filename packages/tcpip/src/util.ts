@@ -70,50 +70,6 @@ export class UniquePointer extends Number {
   }
 }
 
-/**
- * Map that allows waiting for changes to values.
- */
-export class EventMap<K, V> extends Map<K, V> {
-  #listeners = new Map<
-    K,
-    Set<{ resolve(value: V): void; reject(error: Error): void }>
-  >();
-
-  rejectAll(error: Error) {
-    for (const listeners of this.#listeners.values()) {
-      for (const listener of listeners) listener.reject(error);
-    }
-    this.#listeners.clear();
-    this.clear();
-  }
-
-  /**
-   * Waits for the next `set()` call on the given key.
-   */
-  wait(key: K): Promise<V> {
-    return new Promise((resolve, reject) => {
-      const listeners = this.#listeners.get(key) ?? new Set();
-      listeners.add({ resolve, reject });
-      this.#listeners.set(key, listeners);
-    });
-  }
-
-  override set(key: K, value: V) {
-    super.set(key, value);
-
-    const listeners = this.#listeners.get(key);
-
-    if (listeners) {
-      for (const listener of listeners) {
-        listener.resolve(value);
-        listeners.delete(listener);
-      }
-    }
-
-    return this;
-  }
-}
-
 export type UnderlyingSourceLockCallback = () => void;
 
 /**
