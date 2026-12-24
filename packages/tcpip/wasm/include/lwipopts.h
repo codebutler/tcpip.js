@@ -11,6 +11,12 @@
 // +2: bridgeif FDB aging + router-advertisement sender.
 #define MEMP_NUM_SYS_TIMEOUT (LWIP_NUM_SYS_TIMEOUT_INTERNAL + 2)
 
+// Random numbers. Local ports start at one of them: a stack that is made anew
+// has the addresses of the one before it, and the other end may still hold that
+// one's connections. A new connection with the same two ends is not answered.
+#define LWIP_RAND() tcpip_random()
+unsigned int tcpip_random(void);
+
 // Constants used for calculations
 #define TCP_HEADER_LEN 20  // Minimum length of a TCP header (in bytes)
 #define IP_HEADER_LEN 20   // Minimum length of an IP header (in bytes)

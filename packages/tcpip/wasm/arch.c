@@ -17,3 +17,11 @@ u32_t sys_now(void) {
 
   return (u32_t)(ts / TIME_UNIT_CONVERSION);  // Convert to milliseconds
 }
+
+/** A random number from the host. */
+unsigned int tcpip_random(void) {
+  unsigned int number = 0;
+  // Without one, ports start at the beginning of their range, as in plain lwIP
+  (void)__wasi_random_get((uint8_t*)&number, sizeof(number));
+  return number;
+}
