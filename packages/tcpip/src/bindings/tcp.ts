@@ -408,9 +408,12 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
   }
 
   async connect(options: TcpConnectionOptions) {
+    const { signal } = options;
     this.assertActive();
+    signal?.throwIfAborted();
     const host = await this.#resolveHost(options.host);
     this.assertActive();
+    signal?.throwIfAborted();
     const address = formatAddress(host.family, host.bytes);
     const netif =
       options.interface === undefined
@@ -428,13 +431,38 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
       netif
     );
 
-    if (handle === 0) {
+    if (handle === LwipError.ERR_RTE) {
       throw new NetworkError('ENETUNREACH', `no route to ${address}`);
     }
+    // No connection, port or memory is left
+    if (handle === LwipError.ERR_MEM || handle === LwipError.ERR_BUF) {
+      throw new NetworkError('ENOBUFS', 'too many tcp connections');
+    }
+    if (handle <= 0) {
+      throw new Error(`failed to create tcp connection: ${handle}`);
+    }
 
-    return new Promise<TcpConnection>((resolve, reject) => {
+    const giveUp = () => {
+      const connecting = this.#tcpConnecting.get(handle);
+      if (!connecting) return;
+      this.#tcpConnecting.delete(handle);
+      this.exports.close_tcp_connection(handle);
+      connecting.reject(signal!.reason);
+    };
+    const connecting = new Promise<TcpConnection>((resolve, reject) => {
       this.#tcpConnecting.set(handle, { address, resolve, reject });
     });
+    signal?.addEventListener('abort', giveUp, { once: true });
+    try {
+      const connection = await connecting;
+      if (signal?.aborted) {
+        connection.abort();
+        throw signal.reason;
+      }
+      return connection;
+    } finally {
+      signal?.removeEventListener('abort', giveUp);
+    }
   }
 
   #getEndpoint(

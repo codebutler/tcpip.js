@@ -22,7 +22,7 @@ extern void sent_tcp_chunk(handle_t conn, uint16_t length);
 static struct tcp_pcb *find_connection(handle_t handle) {
   struct tcp_pcb *pcb;
 
-  if (handle == 0) {
+  if (handle <= 0) {
     return NULL;
   }
 
@@ -55,8 +55,8 @@ static handle_t next_handle(void) {
   static handle_t last = 0;
 
   do {
-    last++;
-  } while (last == 0 || handle_in_use(last));
+    last = last == HANDLE_MAX ? 1 : last + 1;
+  } while (handle_in_use(last));
 
   return last;
 }
@@ -225,6 +225,7 @@ err_t connected_callback(void *arg, struct tcp_pcb *conn, err_t err) {
   return ERR_OK;
 }
 
+// The new connection's handle, or lwIP's error
 EXPORT("create_tcp_connection")
 handle_t create_tcp_connection(uint8_t family, const uint8_t *host, int port,
                                struct netif *netif) {
@@ -232,13 +233,13 @@ handle_t create_tcp_connection(uint8_t family, const uint8_t *host, int port,
       family == TCPIP_AF_IPV6 ? IPADDR_TYPE_V6 : IPADDR_TYPE_V4);
 
   if (conn == NULL) {
-    return 0;
+    return ERR_MEM;
   }
 
   ip_addr_t ipaddr;
   if (tcpip_ip_addr_from_bytes(family, host, &ipaddr) != ERR_OK) {
     tcp_close(conn);
-    return 0;
+    return ERR_VAL;
   }
 
   if (netif != NULL) {
@@ -253,7 +254,7 @@ handle_t create_tcp_connection(uint8_t family, const uint8_t *host, int port,
 
   if (err != ERR_OK) {
     tcp_close(conn);
-    return 0;
+    return err;
   }
 
   return handle;

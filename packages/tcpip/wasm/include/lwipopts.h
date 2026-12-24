@@ -21,8 +21,11 @@
 #define MEM_LIBC_MALLOC 1                        // Use malloc/free from the C library (vs. custom memory pools)
 #define PBUF_POOL_SIZE 16                        // Number of packet buffers in the pool
 #define PBUF_POOL_BUFSIZE TYPICAL_PACKET_SIZE    // Size of each pbuf in the pool (in bytes)
-#define MEMP_NUM_TCP_SEG (2 * TCP_SND_QUEUELEN)  // Number of TCP segments in the pool
-#define MEMP_NUM_PBUF (2 * MEMP_NUM_TCP_SEG)     // Number of pbufs in the pool
+// TCP segments, sent or received, that wait for the other end. There are as
+// many as all connections can hold together, so that none can take another's:
+// what a connection sends, its SYN or FIN, and what came in too early (68 KB).
+#define MEMP_NUM_TCP_SEG (MEMP_NUM_TCP_PCB * (TCP_SND_QUEUELEN + 1 + TCP_OOSEQ_MAX_PBUFS))
+#define MEMP_NUM_PBUF (4 * TCP_SND_QUEUELEN)     // Number of pbufs in the pool
 
 // Application layer options
 #define LWIP_RAW 1  // Enable raw protocol control blocks for ICMP ping
@@ -75,6 +78,7 @@ int tcpip_ip6_input_hook(struct pbuf *p, struct netif *inp);
 #define TCP_WND (4 * TCP_MSS)                         // TCP window size
 #define TCP_SND_BUF (4 * TCP_MSS)                     // TCP send buffer size
 #define TCP_SND_QUEUELEN (2 * TCP_SND_BUF / TCP_MSS)  // TCP send queue length
+#define TCP_OOSEQ_MAX_PBUFS 8                         // Early packets a connection may keep
 #define MEMP_NUM_TCP_PCB 256                          // Number of simultaneously active TCP PCBs
 #define MEMP_NUM_TCP_PCB_LISTEN 256                   // Number of simultaneously active listening TCP PCBs
 
