@@ -1,4 +1,11 @@
-export type NetworkErrorCode = 'ENETUNREACH' | 'EMSGSIZE' | 'ENETDOWN';
+export type NetworkErrorCode =
+  | 'ENETUNREACH'
+  | 'EMSGSIZE'
+  | 'ENETDOWN'
+  | 'ECONNREFUSED'
+  | 'ECONNRESET'
+  | 'ECONNABORTED'
+  | 'ETIMEDOUT';
 
 export class NetworkError extends Error {
   readonly code: NetworkErrorCode;

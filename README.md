@@ -500,6 +500,8 @@ const connection = await stack.tcp.connect({
 
 The chosen interface must have a route to the destination. A missing route rejects with `ENETUNREACH`; an interface from another stack is rejected.
 
+A connection that is not made rejects with a `NetworkError`: its `code` is `ECONNREFUSED` when the other end refused it, and `ETIMEDOUT` when nobody answered. One that breaks later ends both its streams: its `code` is `ECONNRESET` when the other end reset it, and `ECONNABORTED` when the stack gave it up. What was received before that can still be read first.
+
 ### `stack.tcp.listen()`
 
 To create a TCP server that listens for incoming connections, call `stack.tcp.listen()`:

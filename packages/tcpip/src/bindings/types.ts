@@ -11,6 +11,13 @@ import type { UdpExports } from './udp.js';
 
 export type Pointer = UniquePointer | 0;
 
+/**
+ * What the stack calls a TCP connection or listener, or a UDP socket, by
+ * (`wasm/handles.h`). It is not a pointer: it counts up, so one that outlives
+ * its owner leads nowhere.
+ */
+export type Handle = number;
+
 export type CommonExports = {
   get_interface_mac_address(handle: Pointer): Pointer;
   get_interface_ip4_address(handle: Pointer): Pointer;

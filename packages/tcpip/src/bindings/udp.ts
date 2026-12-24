@@ -10,11 +10,11 @@ import type {
   UdpSocket,
   UdpSocketOptions,
 } from '../types.js';
-import { EventMap, Hooks, nextMicrotask } from '../util.js';
+import { Hooks, nextMicrotask } from '../util.js';
 import { Bindings } from './base.js';
-import type { Pointer } from './types.js';
+import type { Handle, Pointer } from './types.js';
 
-type UdpSocketHandle = Pointer;
+type UdpSocketHandle = Handle;
 
 type UdpSocketOuterHooks = {
   send(datagram: UdpDatagram): Promise<void>;
@@ -67,7 +67,7 @@ export type UdpExports = {
 };
 
 export class UdpBindings extends Bindings<UdpImports, UdpExports> {
-  #udpSockets = new EventMap<UdpSocketHandle, UdpSocket>();
+  #udpSockets = new Map<UdpSocketHandle, UdpSocket>();
   #dnsClient: DnsClient;
   #routes: RouteTable;
 
@@ -147,7 +147,7 @@ export class UdpBindings extends Bindings<UdpImports, UdpExports> {
       options.port ?? 0
     );
 
-    if (Number(handle) === 0) {
+    if (handle === 0) {
       throw new Error('failed to open udp socket');
     }
 
@@ -166,6 +166,10 @@ export class UdpBindings extends Bindings<UdpImports, UdpExports> {
         this.assertActive();
         const host = await this.#resolveHost(datagram.host);
         this.assertActive();
+        // It may have been closed while the name was looked up
+        if (!this.#udpSockets.has(handle)) {
+          throw new Error('udp socket closed');
+        }
         const address = formatAddress(host.family, host.bytes);
         const route = this.#routes.lookup(address);
         const isLimitedBroadcast = address === '255.255.255.255';
