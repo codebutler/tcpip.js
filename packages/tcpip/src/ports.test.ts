@@ -1,21 +1,20 @@
-import type { IPv6Address, IPv6Cidr } from '@tcpip/wire';
 import { afterEach, expect, test } from 'vitest';
 import { createStack } from './stack.js';
 import type { NetworkStack, TunInterface } from './types.js';
 
-const SERVER: IPv6Address = 'fd00:1::1';
-const CLIENT: IPv6Address = 'fd00:2::2';
+const SERVER = 'fd00:1::1';
+const CLIENT = 'fd00:2::2';
 
 const stacks: NetworkStack[] = [];
 afterEach(async () => {
   await Promise.all(stacks.splice(0).map((stack) => stack.dispose()));
 });
 
-async function machine(address: IPv6Address) {
+async function machine(address: string) {
   const stack = await createStack();
   stacks.push(stack);
   const tun = await stack.interfaces.createTun({});
-  await tun.addAddress(`${address}/128` as IPv6Cidr);
+  await tun.addAddress(`${address}/128`);
   stack.routes.add({ destination: 'fd00::/16', via: tun });
   return { stack, tun };
 }
