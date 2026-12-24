@@ -728,6 +728,7 @@ describe('tcp', () => {
       create_tcp_listener: vi.fn(() => 1),
       create_tcp_connection: vi.fn(),
       close_tcp_connection: vi.fn(() => 0),
+      abort_tcp_connection: vi.fn(),
       shutdown_tcp_connection_write: vi.fn(() => 0),
       send_tcp_chunk: vi.fn(() => 0),
       update_tcp_receive_buffer: vi.fn(),

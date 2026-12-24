@@ -38,6 +38,11 @@ export type TcpConnection = DuplexStream<Uint8Array> & {
   readonly local: IpEndpoint;
   readonly remote: IpEndpoint;
   close(): Promise<void>;
+  /**
+   * Breaks the connection off with a reset: what was not sent or read yet is
+   * dropped, and the stack keeps nothing of the connection.
+   */
+  abort(): void;
   [Symbol.asyncIterator](): AsyncIterator<Uint8Array>;
 };
 

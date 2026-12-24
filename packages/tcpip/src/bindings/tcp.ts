@@ -32,6 +32,7 @@ type TcpConnectionOuterHooks = {
   updateReceiveBuffer(length: number): void;
   close(): Promise<void>;
   closeWrite(): Promise<void>;
+  abort(): void;
 };
 
 type TcpConnectionInnerHooks = {
@@ -91,6 +92,7 @@ export type TcpExports = {
     netif: number
   ): TcpConnectionHandle;
   close_tcp_connection(handle: TcpConnectionHandle): number;
+  abort_tcp_connection(handle: TcpConnectionHandle): void;
   shutdown_tcp_connection_write(handle: TcpConnectionHandle): number;
   send_tcp_chunk(
     handle: TcpConnectionHandle,
@@ -274,6 +276,10 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
         }
       },
       close: () => this.#closeConnection(handle),
+      abort: () => {
+        // Also one that was closed: what it sent may still wait to go out
+        if (!this.disposedError) this.exports.abort_tcp_connection(handle);
+      },
       closeWrite: () => this.#closeConnectionWrite(handle),
     });
 
@@ -676,6 +682,15 @@ export class VirtualTcpConnection
     await tcpConnectionHooks.getOuter(this).close();
     this.#errorReadable(new Error('tcp connection closed'));
     this.#writableController?.error(new Error('tcp connection closed'));
+  }
+
+  abort() {
+    if (this.#disposed) return;
+    const reason = connectionError(LwipError.ERR_ABRT);
+    this.#receiveBuffer = [];
+    this.#errorReadable(reason);
+    this.#writableController?.error(reason);
+    tcpConnectionHooks.getOuter(this).abort();
   }
 
   [Symbol.asyncIterator](): AsyncIterator<Uint8Array> {

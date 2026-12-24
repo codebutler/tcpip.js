@@ -543,6 +543,7 @@ interface TcpConnection {
   readable: ReadableStream<Uint8Array>;
   writable: WritableStream<Uint8Array>;
   close(): Promise<void>;
+  abort(): void;
   [Symbol.asyncIterator](): AsyncIterableIterator<Uint8Array>;
 }
 ```
@@ -600,6 +601,14 @@ To close the connection, call `close()`:
 ```ts
 await connection.close();
 ```
+
+What was sent before that still goes out, for as long as the other end takes to read it. To break the connection off instead, call `abort()`:
+
+```ts
+connection.abort();
+```
+
+What was not sent or read yet is dropped, both streams end with `ECONNABORTED`, and the other end sees a reset, at the latest when it reads again. It works after `close()` too, so a connection that takes too long over its last data can be broken off.
 
 ## UDP API
 

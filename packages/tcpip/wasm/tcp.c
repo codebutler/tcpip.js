@@ -107,6 +107,16 @@ err_t close_tcp_connection(handle_t handle) {
   return conn != NULL ? tcp_close(conn) : ERR_CLSD;
 }
 
+// The host hears of it as of any other connection that failed
+EXPORT("abort_tcp_connection")
+void abort_tcp_connection(handle_t handle) {
+  struct tcp_pcb *conn = find_connection(handle);
+
+  if (conn != NULL) {
+    tcp_abort(conn);
+  }
+}
+
 EXPORT("shutdown_tcp_connection_write")
 err_t shutdown_tcp_connection_write(handle_t handle) {
   struct tcp_pcb *conn = find_connection(handle);
