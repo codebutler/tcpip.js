@@ -181,7 +181,9 @@ describe.each(['tun', 'tap'] as const)('on a %s interface', (kind) => {
             const before = lengths.get(segment.sequence);
             if (before !== undefined && segment.length > before) grown++;
             lengths.set(segment.sequence, segment.length);
-            if (segments >= start && segments < start + 6) return;
+            // All that is on its way, so that the sender has to wait and send
+            // it again. Each one more doubles that wait.
+            if (segments >= start && segments < start + 4) return;
           }
           await forward(packet);
         });
@@ -193,7 +195,11 @@ describe.each(['tun', 'tap'] as const)('on a %s interface', (kind) => {
   }, 60_000);
 
   test('a datagram in fragments arrives in one piece', async () => {
-    const { first, second } = await twoStacks(kind);
+    let longest = 0;
+    const { first, second } = await twoStacks(kind, (packet, forward) => {
+      longest = Math.max(longest, packet.length);
+      return forward(packet);
+    });
     const receiver = await second.udp.open({ port: 5001 });
     const sender = await first.udp.open({ port: 5002 });
     const writer = sender.writable.getWriter();
@@ -215,6 +221,8 @@ describe.each(['tun', 'tap'] as const)('on a %s interface', (kind) => {
       sleep(2000),
     ]);
     expect(received).toEqual(pattern(4000));
+    // An Ethernet frame has 14 bytes around its packet
+    expect(longest).toBe(kind === 'tap' ? 1514 : 1500);
   });
 
   test('a ping in fragments is answered whole', async () => {
@@ -247,4 +255,17 @@ test('a ping in fragments is answered whole through a router', async () => {
   const payload = pattern(1200);
   expect(await echo(first, '192.168.8.2', payload)).toEqual(payload);
   expect(seen.cut).toBe(1);
+});
+
+test('the largest datagram arrives whole, and a larger one is refused', async () => {
+  const stack = await newStack();
+  const receiver = await stack.udp.open({ port: 5001 });
+  const sender = await stack.udp.open({ port: 5002 });
+  const writer = sender.writable.getWriter();
+  const send = (length: number) =>
+    writer.write({ host: '127.0.0.1', port: 5001, data: pattern(length) });
+  await send(65_507);
+  const { value } = await receiver.readable.getReader().read();
+  expect(value?.data).toEqual(pattern(65_507));
+  await expect(send(65_508)).rejects.toMatchObject({ code: 'EMSGSIZE' });
 });
