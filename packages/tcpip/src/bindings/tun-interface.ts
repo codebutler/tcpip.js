@@ -62,7 +62,7 @@ export class TunBindings extends Bindings<TunImports, TunExports> {
       tunInterfaceHooks.setOuter(tunInterface, {
         handle,
         sendPacket: (packet) => {
-          const packetPtr = this.copyToMemory(packet);
+          using packetPtr = this.copyToMemory(packet);
           this.exports.send_tun_interface(handle, packetPtr, packet.length);
         },
         getIPv4Address: () => {

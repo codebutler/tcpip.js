@@ -107,6 +107,16 @@ err_t close_tcp_connection(handle_t handle) {
   return conn != NULL ? tcp_close(conn) : ERR_CLSD;
 }
 
+// The host hears of it as of any other connection that failed
+EXPORT("abort_tcp_connection")
+void abort_tcp_connection(handle_t handle) {
+  struct tcp_pcb *conn = find_connection(handle);
+
+  if (conn != NULL) {
+    tcp_abort(conn);
+  }
+}
+
 EXPORT("shutdown_tcp_connection_write")
 err_t shutdown_tcp_connection_write(handle_t handle) {
   struct tcp_pcb *conn = find_connection(handle);
@@ -122,7 +132,12 @@ err_t recv_tcp_callback(void *arg, struct tcp_pcb *conn, struct pbuf *p, err_t e
     return ERR_OK;
   }
 
-  receive_tcp_chunk(handle_of(arg), p->payload, p->len);
+  // Segments that came too early are joined to the one that was missing
+  for (struct pbuf *part = p; part != NULL; part = part->next) {
+    if (part->len > 0) {
+      receive_tcp_chunk(handle_of(arg), part->payload, part->len);
+    }
+  }
   pbuf_free(p);
 
   return ERR_OK;

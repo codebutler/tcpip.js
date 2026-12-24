@@ -3,22 +3,32 @@
 
 #include "lwip/netif.h"
 #include "macros.h"
+#include "packet.h"
 #include "ipv6_helpers.h"
 
 extern void register_tun_interface(struct netif *netif);
 extern void receive_packet(struct netif *netif, const uint8_t *packet, uint16_t length);
 
+static err_t send_to_host(struct netif *netif, struct pbuf *p) {
+  struct pbuf *whole = whole_packet(p);
+  if (whole == NULL) {
+    return ERR_MEM;
+  }
+
+  receive_packet(netif, whole->payload, whole->len);
+  pbuf_free(whole);
+  return ERR_OK;
+}
+
 err_t tun_interface_output(struct netif *netif, struct pbuf *p, const ip4_addr_t *ipaddr) {
   LWIP_UNUSED_ARG(ipaddr);
-  receive_packet(netif, (uint8_t *)p->payload, p->tot_len);
-  return 0;
+  return send_to_host(netif, p);
 }
 
 #if LWIP_IPV6
 err_t tun_interface_output_ip6(struct netif *netif, struct pbuf *p, const ip6_addr_t *ipaddr) {
   LWIP_UNUSED_ARG(ipaddr);
-  receive_packet(netif, (uint8_t *)p->payload, p->tot_len);
-  return 0;
+  return send_to_host(netif, p);
 }
 #endif
 

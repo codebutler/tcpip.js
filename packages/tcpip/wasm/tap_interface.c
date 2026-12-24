@@ -3,6 +3,7 @@
 
 #include "lwip/netif.h"
 #include "macros.h"
+#include "packet.h"
 #include "netif/etharp.h"
 #include "netif/ethernet.h"
 #include "lwip/ethip6.h"
@@ -11,8 +12,14 @@ extern void register_tap_interface(struct netif *netif);
 extern void receive_frame(struct netif *netif, const uint8_t *frame, uint16_t length);
 
 err_t tap_interface_output(struct netif *netif, struct pbuf *p) {
-  receive_frame(netif, (uint8_t *)p->payload, p->tot_len);
-  return 0;
+  struct pbuf *whole = whole_packet(p);
+  if (whole == NULL) {
+    return ERR_MEM;
+  }
+
+  receive_frame(netif, whole->payload, whole->len);
+  pbuf_free(whole);
+  return ERR_OK;
 }
 
 static err_t tap_interface_init(struct netif *netif) {
@@ -81,16 +88,16 @@ void remove_tap_interface(struct netif *netif) {
 
 EXPORT("send_tap_interface")
 err_t send_tap_interface(struct netif *netif, const uint8_t *frame, uint16_t length) {
-  // Allocate a pbuf with PBUF_REF, pointing to frame buffer data
-  struct pbuf *p = pbuf_alloc(PBUF_RAW, length, PBUF_REF);
+  // A copy: lwIP may keep it (a segment that came too early, a fragment), and
+  // the caller's frame is gone after this call
+  struct pbuf *p = pbuf_alloc(PBUF_RAW, length, PBUF_RAM);
 
   if (p == NULL) {
     return ERR_MEM;
   }
 
-  p->payload = (void *)frame;
-
-  err_t err = netif->input(p, netif);
+  err_t err = pbuf_take(p, frame, length);
+  if (err == ERR_OK) err = netif->input(p, netif);
 
   // Pass the pbuf to lwIP for processing
   if (err != ERR_OK) {
