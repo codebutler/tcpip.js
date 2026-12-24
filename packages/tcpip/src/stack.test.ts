@@ -726,6 +726,7 @@ describe('tcp', () => {
     tcpBindings.register({
       memory,
       create_tcp_listener: vi.fn(() => 1),
+      close_tcp_listener: vi.fn(),
       create_tcp_connection: vi.fn(),
       close_tcp_connection: vi.fn(() => 0),
       abort_tcp_connection: vi.fn(),

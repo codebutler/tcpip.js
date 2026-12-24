@@ -19,8 +19,9 @@ import type { Handle, Pointer } from './types.js';
 type TcpListenerHandle = Handle;
 type TcpConnectionHandle = Handle;
 
-// biome-ignore lint/complexity/noBannedTypes: intentionally empty hook type
-type TcpListenerOuterHooks = {};
+type TcpListenerOuterHooks = {
+  close(): void;
+};
 
 type TcpListenerInnerHooks = {
   dispose(): void;
@@ -85,6 +86,7 @@ export type TcpExports = {
     host: Pointer | null,
     port: number
   ): TcpListenerHandle;
+  close_tcp_listener(handle: TcpListenerHandle): void;
   create_tcp_connection(
     family: number,
     host: Pointer,
@@ -305,11 +307,7 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
       // Wait for synchronous lwIP operations to complete to prevent reentrancy issues.
       // The handle is registered first so early peer data is not dropped.
       await nextMicrotask();
-      if (
-        this.disposedError ||
-        this.#tcpListeners.get(listenerHandle) !== listener
-      )
-        return;
+      if (this.disposedError) return;
 
       tcpListenerHooks.getInner(listener).accept(connection);
     },
@@ -400,7 +398,13 @@ export class TcpBindings extends Bindings<TcpImports, TcpExports> {
 
     const tcpListener = new VirtualTcpListener();
 
-    tcpListenerHooks.setOuter(tcpListener, {});
+    tcpListenerHooks.setOuter(tcpListener, {
+      close: () => {
+        if (this.disposedError) return;
+        this.exports.close_tcp_listener(handle);
+        this.#tcpListeners.delete(handle);
+      },
+    });
 
     this.#tcpListeners.set(handle, tcpListener);
 
@@ -518,19 +522,33 @@ export class VirtualTcpListener
 
   constructor() {
     tcpListenerHooks.setInner(this, {
-      dispose: () => {
-        this.#disposed = true;
-        this.#connections = [];
-        for (const notify of this.#notifyConnections) notify();
-        this.#notifyConnections.clear();
-      },
+      dispose: () => this.#end(),
       accept: (connection: TcpConnection) => {
-        if (this.#disposed) return;
+        if (this.#disposed) {
+          // Closed since it came
+          connection.abort();
+          return;
+        }
         this.#connections.push(connection);
         for (const notify of this.#notifyConnections) notify();
         this.#notifyConnections.clear();
       },
     });
+  }
+
+  /** Ends the loops over it, and returns the connections none of them took. */
+  #end() {
+    this.#disposed = true;
+    for (const notify of this.#notifyConnections) notify();
+    this.#notifyConnections.clear();
+    return this.#connections.splice(0);
+  }
+
+  async close() {
+    if (this.#disposed) return;
+    const waiting = this.#end();
+    tcpListenerHooks.getOuter(this).close();
+    for (const connection of waiting) connection.abort();
   }
 
   async *[Symbol.asyncIterator](): AsyncIterableIterator<TcpConnection> {

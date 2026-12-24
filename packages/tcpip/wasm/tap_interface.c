@@ -35,6 +35,12 @@ static err_t tap_interface_init(struct netif *netif) {
   // Setup callback for outgoing Ethernet frames
   netif->linkoutput = tap_interface_output;
 
+  // Here and not before netif_add(), which clears it
+  netif->mtu = 1500;
+#if LWIP_IPV6 && LWIP_ND6_ALLOW_RA_UPDATES
+  netif->mtu6 = 1500;
+#endif
+
   return ERR_OK;
 }
 
@@ -49,10 +55,6 @@ struct netif *create_tap_interface(const uint8_t mac_address[6], const uint8_t i
   // Set MAC address
   memcpy(netif->hwaddr, mac_address, 6);
   netif->hwaddr_len = 6;
-
-  // Set MTU
-  // TODO: Make this configurable
-  netif->mtu = 1500;
 
   ip4_addr_t *ip4_addr = NULL;
   ip4_addr_t *netmask_addr = NULL;

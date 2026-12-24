@@ -74,6 +74,11 @@ export type PingSession = {
 };
 
 export type TcpListener = {
+  /**
+   * Stops listening: the port is free again, and connections that nobody took
+   * from it yet are broken off. Those already taken stay open.
+   */
+  close(): Promise<void>;
   [Symbol.asyncIterator](): AsyncIterableIterator<TcpConnection>;
 };
 

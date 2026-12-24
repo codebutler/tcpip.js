@@ -530,6 +530,7 @@ A `TcpListener` is an async iterable that yields `TcpConnection`s:
 
 ```ts
 interface TcpListener {
+  close(): Promise<void>;
   [Symbol.asyncIterator](): AsyncIterableIterator<TcpConnection>;
 }
 ```
@@ -543,6 +544,14 @@ for await (const connection of listener) {
 ```
 
 This should feel similar to [Deno's TCP listener](https://docs.deno.com/examples/tcp-listener/).
+
+To stop listening, call `close()`:
+
+```ts
+await listener.close();
+```
+
+This ends the loop above and frees the port. Connections already taken from the listener stay open. Those that nobody took yet are broken off.
 
 ### `TcpConnection`
 

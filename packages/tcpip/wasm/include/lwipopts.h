@@ -71,6 +71,9 @@ int tcpip_ip6_input_hook(struct pbuf *p, struct netif *inp);
 // Internet Control Message Protocol (ICMP) options
 #define LWIP_ICMP 1  // Enable ICMP (ping)
 
+// A port can be listened on again while connections of an earlier listener use it
+#define SO_REUSE 1
+
 // TCP options
 #define LWIP_TCP 1                                    // Enable TCP functionality
 #define LWIP_TCP_TIMESTAMPS 1                         // Enable TCP timestamps (needed by Linux)

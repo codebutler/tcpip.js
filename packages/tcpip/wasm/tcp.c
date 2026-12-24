@@ -70,8 +70,9 @@ void update_tcp_receive_buffer(handle_t handle, uint16_t length) {
   }
 }
 
+// How many of the bytes were taken. The host sends the others again.
 EXPORT("send_tcp_chunk")
-uint16_t send_tcp_chunk(handle_t handle, uint8_t *chunk, uint16_t length) {
+uint32_t send_tcp_chunk(handle_t handle, const uint8_t *chunk, uint32_t length) {
   struct tcp_pcb *conn = find_connection(handle);
 
   if (conn == NULL) {
@@ -91,11 +92,9 @@ uint16_t send_tcp_chunk(handle_t handle, uint8_t *chunk, uint16_t length) {
     return 0;
   }
 
-  // Force sending chunks immediately
-  err_t out_result = tcp_output(conn);
-  if (out_result != ERR_OK) {
-    return 0;
-  }
+  // Send them at once. Should that fail (no route or memory at this moment),
+  // they are taken all the same: they stay queued, and lwIP's timer sends them.
+  tcp_output(conn);
 
   return bytes_to_send;
 }
@@ -177,31 +176,53 @@ err_t accept_callback(void *arg, struct tcp_pcb *conn, err_t err) {
   return ERR_OK;
 }
 
+// Whether a listener already has this port on this address. lwIP itself no
+// longer asks, for a port that may be used again.
+static int listener_in_the_way(const ip_addr_t *address, uint16_t port) {
+  struct tcp_pcb_listen *listener;
+
+  for (listener = tcp_listen_pcbs.listen_pcbs; listener != NULL; listener = listener->next) {
+    if (listener->local_port == port &&
+        IP_IS_V6(address) == IP_IS_V6_VAL(listener->local_ip) &&
+        (ip_addr_isany(address) || ip_addr_isany(&listener->local_ip) ||
+         ip_addr_eq(address, &listener->local_ip))) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
 EXPORT("create_tcp_listener")
 handle_t create_tcp_listener(uint8_t family, const uint8_t *host, int port) {
-  ip_addr_t bind_address;
-  struct tcp_pcb *listener = tcp_new_ip_type(
+  ip_addr_t host_address;
+  const ip_addr_t *address = host ? &host_address : IP_ANY_TYPE;
+
+  if (host && tcpip_ip_addr_from_bytes(family, host, &host_address) != ERR_OK) {
+    return 0;
+  }
+  if (listener_in_the_way(address, port)) {
+    return 0;
+  }
+
+  struct tcp_pcb *bound = tcp_new_ip_type(
       host ? (family == TCPIP_AF_IPV6 ? IPADDR_TYPE_V6 : IPADDR_TYPE_V4)
            : IPADDR_TYPE_ANY);
-
-  if (listener == NULL) {
+  if (bound == NULL) {
     return 0;
   }
 
-  err_t err;
-  if (host) {
-    err = tcpip_ip_addr_from_bytes(family, host, &bind_address);
-    if (err == ERR_OK) err = tcp_bind(listener, &bind_address, port);
-  } else {
-    err = tcp_bind(listener, IP_ANY_TYPE, port);
-  }
-  if (err != ERR_OK) {
-    tcp_close(listener);
-    return 0;
-  }
+  // Connections of an earlier listener may still use the port. They have this
+  // option from it, and between two that have it lwIP allows that.
+  ip_set_option(bound, SOF_REUSEADDR);
 
-  listener = tcp_listen(listener);
+  // Listening takes another, smaller PCB, and frees this one if there is one
+  struct tcp_pcb *listener = NULL;
+  if (tcp_bind(bound, address, port) == ERR_OK) {
+    listener = tcp_listen(bound);
+  }
   if (listener == NULL) {
+    tcp_close(bound);
     return 0;
   }
 
@@ -211,6 +232,19 @@ handle_t create_tcp_listener(uint8_t family, const uint8_t *host, int port) {
   tcp_accept(listener, accept_callback);
 
   return handle;
+}
+
+// Its connections stay. One that is still being made is reset by lwIP.
+EXPORT("close_tcp_listener")
+void close_tcp_listener(handle_t handle) {
+  struct tcp_pcb_listen *listener;
+
+  for (listener = tcp_listen_pcbs.listen_pcbs; listener != NULL; listener = listener->next) {
+    if (handle_of(listener->callback_arg) == handle) {
+      tcp_close((struct tcp_pcb *)listener);
+      return;
+    }
+  }
 }
 
 err_t connected_callback(void *arg, struct tcp_pcb *conn, err_t err) {
