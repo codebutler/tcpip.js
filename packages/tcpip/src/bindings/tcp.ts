@@ -673,9 +673,9 @@ export class VirtualTcpConnection
 
   #enqueueBuffer() {
     if (this.#disposed) return;
+    // The other end is done sending. It may still read, so writing goes on.
     if (this.#remoteClosed && this.#receiveBuffer.length === 0) {
       this.#closeReadable();
-      this.#writableController?.error(new Error('tcp connection closed'));
       return;
     }
 
@@ -719,7 +719,6 @@ export class VirtualTcpConnection
 
     if (this.#remoteClosed && this.#receiveBuffer.length === 0) {
       this.#closeReadable();
-      this.#writableController?.error(new Error('tcp connection closed'));
     }
   }
 
