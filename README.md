@@ -615,7 +615,9 @@ connection.readable.pipeTo(connection.writable);
 
 In practice you might use piping to connect TCP streams to a higher-level protocol library or to proxy connections over another transport.
 
-To close the connection, call `close()`:
+The two directions end separately. When the other end is done sending, `readable` ends, and you can still write. When you are done sending, close `writable`, and you can still read. The connection is over once both ends are done.
+
+To close both directions at once, call `close()`:
 
 ```ts
 await connection.close();
