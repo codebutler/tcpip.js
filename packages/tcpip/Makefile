@@ -50,6 +50,7 @@ $(LWIP_STAMP):
 	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0001-lwip-STABLE-2_2_0-bridge-teardown.patch
 	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0005-lwip-forward-checksum-no-offload.patch
 	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0006-lwip-mld6-timer-on-demand.patch
+	git -C $(LWIP_DIR) apply ../$(LWIP_PATCH_DIR)/0007-lwip-bridge-answers-leave-by-any-port.patch
 	touch $(LWIP_STAMP)
 	$(MAKE) $(MAKECMDGOALS)
 
